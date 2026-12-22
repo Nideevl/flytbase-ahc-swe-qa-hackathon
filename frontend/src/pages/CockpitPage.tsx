@@ -4,22 +4,34 @@ import type { DeviceInfo } from '@cockpit/protocol';
 import { apiFetch } from '../api/client';
 import { config } from '../config';
 import { useDeviceSubscriptions } from '../hooks/useDeviceSubscriptions';
-import { socketClient } from '../socket/socket-client';
 import { useTelemetryStore } from '../store/telemetry.store';
 import { AlertToasts } from '../components/AlertToasts';
 import { DeviceList } from '../components/DeviceList';
 import { SocketBadge } from '../components/SocketBadge';
 import { TelemetryPanel } from '../components/TelemetryPanel';
 import { VideoTile } from '../components/VideoTile';
+import { IncidentPanel } from '../components/IncidentPanel';
+import { INCIDENT_EVENTS } from '@cockpit/protocol';
+import { socketClient } from '../socket/socket-client';
+import { useIncidentStore } from '../store/incidentStore';
 
 const CesiumMap = lazy(() => import('../components/CesiumMap').then((m) => ({ default: m.CesiumMap })));
 
 export function CockpitPage() {
   const devices = useTelemetryStore((s) => s.devices);
   const setDevices = useTelemetryStore((s) => s.setDevices);
+  const selectedDeviceId = useTelemetryStore((s) => s.selectedDeviceId);
+  const setSocketConnected = useTelemetryStore((s) => s.setSocketConnected);
+  const refreshFreshness = useTelemetryStore((s) => s.refreshFreshness);
+  const routeToken = window.location.pathname.match(/^\/incident\/([^/]+)$/)?.[1];
 
   useEffect(() => {
     socketClient.connect(config.apiUrl, config.orgId);
+    const removeStatus = socketClient.onStatus((status) => {
+      setSocketConnected(status === 'connected');
+    });
+    setSocketConnected(socketClient.status === 'connected');
+    const freshnessTimer = window.setInterval(() => refreshFreshness(), 1000);
     const unsubscribe = socketClient.subscribe(DEVICES_TOPIC, (payload) => {
       if (Array.isArray(payload)) setDevices(payload as DeviceInfo[]);
     });
@@ -29,10 +41,28 @@ export function CockpitPage() {
       })
       .catch(() => undefined);
     return () => {
+      window.clearInterval(freshnessTimer);
+      removeStatus();
       unsubscribe();
       socketClient.disconnect();
     };
   }, [setDevices]);
+
+  useEffect(() => {
+    const incidentState = useIncidentStore.getState();
+    const snapshot = incidentState.snapshot;
+    if (!snapshot || snapshot.incident.status?.toLowerCase() !== 'active') return;
+    if (!incidentState.currentParticipantId) return;
+    const participant = snapshot.incident.participants.find(
+      (item) => item.id === incidentState.currentParticipantId,
+    );
+    if (participant?.role !== 'commander') return;
+    socketClient.emit(INCIDENT_EVENTS.FOCUS_SET, {
+      incidentId: snapshot.incident.id,
+      participantId: participant.id,
+      droneId: selectedDeviceId?.startsWith('drone-') ? selectedDeviceId : null,
+    });
+  }, [selectedDeviceId]);
 
   useDeviceSubscriptions(devices, config.orgId);
 
@@ -48,6 +78,7 @@ export function CockpitPage() {
         </div>
       </header>
       <aside className="cockpit-left">
+        <IncidentPanel routeToken={routeToken} />
         <DeviceList />
         <TelemetryPanel />
       </aside>
