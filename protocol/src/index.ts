@@ -135,7 +135,16 @@ export interface DeviceInfo {
   name: string;
   dockId?: string;
   droneId?: string;
+  lastTelemetryAt?: number;
+  freshness?: TelemetryFreshness;
 }
+
+export type TelemetryFreshness =
+  | 'live'
+  | 'stale'
+  | 'frozen'
+  | 'reconnecting'
+  | 'offline';
 
 export interface DroneSnapshot {
   id: string;
@@ -145,6 +154,8 @@ export interface DroneSnapshot {
   height: number;
   heading: number;
   battery: number;
+  lastTelemetryAt?: number;
+  freshness?: TelemetryFreshness;
 }
 
 export interface SimSnapshot {
@@ -217,3 +228,149 @@ export interface ActiveFault {
   until: number | null;
   value?: number;
 }
+
+export type IncidentStatus = 'active' | 'ended';
+
+export type ParticipantRole = 'commander' | 'participant';
+
+export interface Participant {
+  id: string;
+  name: string;
+  role: ParticipantRole;
+  joinedAt: number;
+  leftAt?: number;
+}
+
+export interface Incident {
+  id: string;
+  name: string;
+  status: IncidentStatus;
+  commanderId: string;
+  createdAt: number;
+  endedAt?: number;
+  participants: Participant[];
+}
+
+export type IncidentEventType =
+  | 'incident.started'
+  | 'participant.joined'
+  | 'participant.left'
+  | 'participant.renamed'
+  | 'incident.ended'
+  | 'note.added'
+  | 'pin.added'
+  | 'pin.removed';
+
+export interface IncidentEvent {
+  /** Client actionId; used for idempotency and deduplication. */
+  id: string;
+  /** Server-assigned append-only sequence within the incident. */
+  seq: number;
+  timestamp: number;
+  type: IncidentEventType;
+  authorId: string;
+  authorName: string;
+  payload: unknown;
+}
+
+export interface StartIncidentRequest {
+  actionId: string;
+  name: string;
+  commanderId: string;
+  commanderName: string;
+}
+
+export interface JoinIncidentRequest {
+  actionId: string;
+  incidentId: string;
+  participantId: string;
+  participantName: string;
+  inviteToken: string;
+}
+
+export interface LeaveIncidentRequest {
+  actionId: string;
+  incidentId: string;
+  participantId: string;
+}
+
+export interface RenameParticipantRequest {
+  actionId: string;
+  incidentId: string;
+  participantId: string;
+  name: string;
+}
+
+export interface EndIncidentRequest {
+  actionId: string;
+  incidentId: string;
+  commanderId: string;
+}
+
+export interface IncidentSnapshot {
+  incident: Incident;
+  events: IncidentEvent[];
+  pins: IncidentPin[];
+  focusedDroneId?: string | null;
+}
+
+export interface SetIncidentFocusRequest {
+  incidentId: string;
+  participantId: string;
+  droneId: string | null;
+}
+
+export interface AddIncidentNoteRequest {
+  actionId: string;
+  incidentId: string;
+  participantId: string;
+  text: string;
+}
+
+export interface IncidentPin {
+  id: string;
+  incidentId: string;
+  lat: number;
+  lng: number;
+  label: string;
+  category: 'hazard' | 'target' | 'poi';
+  createdBy: string;
+  createdAt: number;
+}
+
+export interface AddIncidentPinRequest {
+  actionId: string;
+  incidentId: string;
+  participantId: string;
+  lat: number;
+  lng: number;
+  label: string;
+  category: 'hazard' | 'target' | 'poi';
+}
+
+export interface RemoveIncidentPinRequest {
+  actionId: string;
+  incidentId: string;
+  participantId: string;
+  pinId: string;
+}
+
+export const INCIDENTS_TOPIC = 'incidents';
+
+export function incidentTopic(incidentId: string): string {
+  return `flytbase/incidents/${incidentId}`;
+}
+
+export const INCIDENT_EVENTS = {
+  START: 'incident:start',
+  JOIN: 'incident:join',
+  LEAVE: 'incident:leave',
+  RENAME: 'incident:rename',
+  END: 'incident:end',
+  SNAPSHOT: 'incident:snapshot',
+  EVENT: 'incident:event',
+  PIN_ADD: 'incident:pin:add',
+  PIN_REMOVE: 'incident:pin:remove',
+  FOCUS_SET: 'incident:focus:set',
+  NOTE_ADD: 'incident:note:add',
+} as const;
