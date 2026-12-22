@@ -76,6 +76,27 @@ export class SocketClient {
     this.setStatus('disconnected');
   }
 
+  emit(event: string, payload: unknown): boolean {
+    if (!this.socket?.connected) return false;
+    this.socket.emit(event, payload);
+    return true;
+  }
+
+  on(event: string, handler: Handler): () => void {
+    let set = this.handlers.get(event);
+    if (!set) {
+      set = new Set();
+      this.handlers.set(event, set);
+    }
+    set.add(handler);
+    return () => {
+      const current = this.handlers.get(event);
+      if (!current) return;
+      current.delete(handler);
+      if (current.size === 0) this.handlers.delete(event);
+    };
+  }
+
   onStatus(cb: (s: SocketStatus) => void): () => void {
     this.statusListeners.add(cb);
     return () => {

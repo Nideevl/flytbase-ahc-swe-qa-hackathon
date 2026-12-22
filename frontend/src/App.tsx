@@ -6,6 +6,7 @@ export function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/" element={<CockpitPage />} />
+        <Route path="/incident/:token" element={<CockpitPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>

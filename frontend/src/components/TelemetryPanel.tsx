@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react';
 import { useTelemetryStore } from '../store/telemetry.store';
 import { TESTIDS } from '../testids';
+import { formatTelemetryFreshness } from '../utils/telemetryFreshness';
 
 const WIND_DIRS = ['N/A', 'calm', 'N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 
@@ -13,6 +15,11 @@ function windLabel(dir: number | undefined): string {
 }
 
 export function TelemetryPanel() {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
   const selected = useTelemetryStore((s) => s.selectedDeviceId);
   const devices = useTelemetryStore((s) => s.devices);
   const data = useTelemetryStore((s) => s.data);
@@ -25,6 +32,10 @@ export function TelemetryPanel() {
   const pos = drone?.global_position;
   const wind = dock?.weather.wind;
   const status = drone?.flight_status?.flight_status ?? 'unknown';
+  const freshness = drone?.freshness ?? 'offline';
+  const freshnessLabel = formatTelemetryFreshness(freshness, drone?.lastTelemetryAt ?? null, now);
+  const staleOrFrozen = freshness === 'stale' || freshness === 'frozen';
+  const disconnected = freshness === 'reconnecting' || freshness === 'offline';
 
   const rows: Array<{ label: string; value: string; testid: string }> = [
     { label: 'Battery', value: fmt(drone?.battery?.percent, '%', 0), testid: TESTIDS.telemetryBattery },
@@ -43,14 +54,25 @@ export function TelemetryPanel() {
   ];
 
   return (
-    <section className="panel">
+    <section className="panel telemetry-panel">
+      {disconnected && (
+        <div className={`telemetry-status-banner telemetry-status-${freshness}`}>
+          {freshness === 'reconnecting' ? 'Reconnecting — telemetry paused' : 'Offline — telemetry unavailable'}
+        </div>
+      )}
       <h2 className="panel-title">
         <span>Drone Telemetry{device ? ` · ${device.name}` : ''}</span>
-        <span data-testid={TESTIDS.statusFlight} className={`pill pill-${status}`}>
-          {status}
+        <span className="telemetry-header-pills">
+          <span className={`pill telemetry-freshness-${freshness}`}>{freshnessLabel}</span>
+          <span data-testid={TESTIDS.statusFlight} className={`pill pill-${status}`}>
+            {status}
+          </span>
         </span>
       </h2>
-      <dl className="telemetry">
+      {freshness === 'stale' && <div className="telemetry-inline-warning">Telemetry delayed</div>}
+      {freshness === 'frozen' && <div className="telemetry-inline-warning">Telemetry frozen — last known values</div>}
+      {disconnected && <div className="telemetry-last-known">Last known</div>}
+      <dl className={`telemetry ${staleOrFrozen || disconnected ? 'telemetry-dimmed' : ''}`}>
         {rows.map((r) => (
           <div key={r.testid} className="telemetry-row">
             <dt>{r.label}</dt>
