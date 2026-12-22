@@ -9,8 +9,10 @@ import type {
   GlobalPositionPayload,
   HeartbeatPayload,
   TelemetryAttribute,
+  TelemetryFreshness,
   VideoPayload,
 } from '@cockpit/protocol';
+import { computeTelemetryFreshness } from '../utils/telemetryFreshness';
 
 export interface DeviceData {
   heartbeat?: HeartbeatPayload;
@@ -20,6 +22,8 @@ export interface DeviceData {
   flight_status?: FlightStatusPayload;
   video?: VideoPayload;
   dock?: DockPayload;
+  lastTelemetryAt?: number;
+  freshness?: TelemetryFreshness;
 }
 
 export interface RigAlert extends AlertPayload {
@@ -42,12 +46,15 @@ export interface TelemetryState {
   alerts: RigAlert[];
   /** Bumped by panTo(); the map flies to the device when it sees a new seq. */
   panRequest: { deviceId: string; seq: number } | null;
+  socketConnected: boolean;
   setDevices: (devices: DeviceInfo[]) => void;
   select: (deviceId: string) => void;
   panTo: (deviceId: string) => void;
   applyPayload: (deviceId: string, attribute: TelemetryAttribute, payload: unknown) => void;
   pushAlert: (deviceId: string, alert: AlertPayload) => void;
   dismissAlert: (id: string) => void;
+  setSocketConnected: (connected: boolean) => void;
+  refreshFreshness: (nowMs?: number) => void;
   reset: () => void;
 }
 
@@ -58,6 +65,7 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
   data: {},
   track: {},
   alerts: [],
+  socketConnected: false,
 
   setDevices(devices) {
     const { selectedDeviceId: current, data, track } = get();
@@ -83,7 +91,13 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
       return;
     }
     set((s) => {
-      const next: DeviceData = { ...(s.data[deviceId] ?? {}), [attribute]: payload };
+      const now = Date.now();
+      const next: DeviceData = {
+        ...(s.data[deviceId] ?? {}),
+        [attribute]: payload,
+        lastTelemetryAt: now,
+        freshness: 'live',
+      };
       const patch: Partial<TelemetryState> = { data: { ...s.data, [deviceId]: next } };
       if (attribute === 'global_position') {
         const p = (payload as GlobalPositionPayload).position;
@@ -107,7 +121,29 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
     set((s) => ({ alerts: s.alerts.filter((a) => a.id !== id) }));
   },
 
+  setSocketConnected(connected) {
+    set((s) => ({ socketConnected: connected }));
+    get().refreshFreshness();
+  },
+
+  refreshFreshness(nowMs = Date.now()) {
+    set((s) => {
+      const data = { ...s.data };
+      for (const [deviceId, deviceData] of Object.entries(data)) {
+        data[deviceId] = {
+          ...deviceData,
+          freshness: computeTelemetryFreshness(
+            deviceData.lastTelemetryAt ?? null,
+            s.socketConnected,
+            nowMs,
+          ),
+        };
+      }
+      return { data };
+    });
+  },
+
   reset() {
-    set({ devices: [], selectedDeviceId: null, data: {}, track: {}, alerts: [], panRequest: null });
+    set({ devices: [], selectedDeviceId: null, data: {}, track: {}, alerts: [], panRequest: null, socketConnected: false });
   },
 }));
