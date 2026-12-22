@@ -10,6 +10,8 @@ import { SimClient } from './control/sim-client.js';
 import { VideoController } from './control/video.js';
 import { RetainedStore } from './socket/retained.js';
 import { attachSocket } from './socket/server.js';
+import { IncidentStore } from './incidents/store.js';
+import { incidentsRouter } from './incidents/router.js';
 
 export interface AppOptions {
   simSharedSecret: string;
@@ -20,6 +22,7 @@ export interface AppOptions {
   videoRtspInternal: string;
   videoWhepPublicUrl: string;
   videoSampleFiles: string[];
+  incidentDataFile?: string;
 }
 
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -28,6 +31,7 @@ export function createApp(opts: AppOptions) {
   const app = express();
   const httpServer = createServer(app);
   const retained = new RetainedStore();
+  const incidentStore = new IncidentStore(opts.incidentDataFile ?? join(process.cwd(), 'data', 'incidents.json'));
   const sim = new SimClient(opts.simUrl);
   const startedAt = Date.now();
   let simConnected = false;
@@ -37,6 +41,7 @@ export function createApp(opts: AppOptions) {
     simSharedSecret: opts.simSharedSecret,
     corsOrigin: opts.corsOrigin,
     retained,
+    incidentStore,
     onCommand: async (cmd: Command): Promise<CommandAck> => {
       try {
         return await sim.command(cmd);
@@ -92,10 +97,11 @@ export function createApp(opts: AppOptions) {
   });
 
   app.use('/api/control', controlRouter(sim, video, faults));
+  app.use('/api/incidents', incidentsRouter(incidentStore, hub.io));
 
   app.get('/dashboard', (_req, res) => res.sendFile(join(publicDir, 'dashboard.html')));
   app.use('/dashboard', express.static(publicDir));
   app.get('/', (_req, res) => res.redirect('/dashboard'));
 
-  return { app, httpServer, io: hub.io, publish: hub.publish, sim, video, retained, faults };
+  return { app, httpServer, io: hub.io, publish: hub.publish, sim, video, retained, faults, incidentStore };
 }
