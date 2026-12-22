@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
+import { INCIDENT_EVENTS } from '@cockpit/protocol';
 import type { DeviceInfo } from '@cockpit/protocol';
+import { socketClient } from '../socket/socket-client';
 import { config, type MapTerrain, type MapTiles } from '../config';
 import { useTelemetryStore, type TelemetryState } from '../store/telemetry.store';
+import { useIncidentStore } from '../store/incidentStore';
 import { TESTIDS } from '../testids';
 
 const HOME_FLY_HEIGHT_M = 1500;
@@ -14,12 +17,12 @@ const COLOR_TRACK = Cesium.Color.fromCssColorString('#6D8AD3');
 
 /* Cockpit map assets (apps/cockpit/public/assets), copied into public/assets. */
 const DOCK_ICON = {
-  onlineSelected: 'assets/docks/online-selected-dock.svg',
-  onlineUnselected: 'assets/docks/online-unselected-dock.svg',
-  offlineSelected: 'assets/docks/offline-selected-dock.svg',
-  offlineUnselected: 'assets/docks/offline-unselected-dock.svg',
+  onlineSelected: '/assets/docks/online-selected-dock.svg',
+  onlineUnselected: '/assets/docks/online-unselected-dock.svg',
+  offlineSelected: '/assets/docks/offline-selected-dock.svg',
+  offlineUnselected: '/assets/docks/offline-unselected-dock.svg',
 };
-const DRONE_MODEL = { selected: 'assets/models/drone-model.glb', unselected: 'assets/models/unSelected-drone.glb' };
+const DRONE_MODEL = { selected: '/assets/models/drone-model.glb', unselected: '/assets/models/unSelected-drone.glb' };
 /* DEFAULT_DRONE_MODEL_STYLE in libs/shared/map devices-entities-sytles.ts */
 const DRONE_MODEL_STYLE = { minimumPixelSize: 86, maximumScale: 300, scale: 1.0 };
 const DOCK_SCALE_BY_DISTANCE = new Cesium.NearFarScalar(500, 0.9, 8000, 0.4);
@@ -198,7 +201,11 @@ function panToDevice(viewer: Cesium.Viewer, state: TelemetryState, lastSeq: { cu
       : null;
   if (!target) return;
   const groundH = groundHeight(viewer, ground, `pan:${req.deviceId}`, target.lon, target.lat);
-  const height = Math.max(viewer.camera.positionCartographic.height, groundH + PAN_MIN_HEIGHT_M);
+  const currentHeight = viewer.camera.positionCartographic.height;
+  const localHeight = groundH + HOME_FLY_HEIGHT_M;
+  const height = currentHeight > localHeight
+    ? localHeight
+    : Math.max(currentHeight, groundH + PAN_MIN_HEIGHT_M);
   viewer.camera.flyTo({
     destination: Cesium.Cartesian3.fromDegrees(target.lon, target.lat, height),
     orientation: { heading: 0, pitch: -Cesium.Math.PI_OVER_TWO, roll: 0 },
@@ -213,6 +220,47 @@ function syncEntities(
   ground: Map<string, number>,
 ): void {
   const byId = new Map<string, DeviceInfo>(state.devices.map((d) => [d.id, d]));
+  const incidentSnapshot = useIncidentStore.getState().snapshot;
+  const activePins = incidentSnapshot?.pins ?? [];
+  const activePinIds = new Set(activePins.map((pin) => `pin:${pin.id}`));
+  for (const entity of Array.from(viewer.entities.values)) {
+    if (String(entity.id).startsWith('pin:') && !activePinIds.has(String(entity.id))) {
+      viewer.entities.remove(entity);
+    }
+  }
+  for (const pin of activePins) {
+    if (pin.incidentId !== incidentSnapshot?.incident.id) continue;
+    const entity = viewer.entities.getOrCreateEntity(`pin:${pin.id}`);
+    entity.position = new Cesium.ConstantPositionProperty(
+      Cesium.Cartesian3.fromDegrees(pin.lng, pin.lat, 8),
+    );
+    const color = pin.category === 'hazard'
+      ? Cesium.Color.RED
+      : pin.category === 'target'
+        ? Cesium.Color.ORANGE
+        : Cesium.Color.fromCssColorString('#496dc8');
+    if (!entity.point) {
+      entity.point = new Cesium.PointGraphics({
+        pixelSize: 14,
+        outlineWidth: 2,
+        outlineColor: Cesium.Color.WHITE,
+        heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      });
+      entity.label = new Cesium.LabelGraphics({
+        font: '12px Inter, sans-serif',
+        fillColor: Cesium.Color.WHITE,
+        outlineColor: Cesium.Color.BLACK,
+        outlineWidth: 2,
+        style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+        verticalOrigin: Cesium.VerticalOrigin.TOP,
+        pixelOffset: new Cesium.Cartesian2(0, 16),
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      });
+    }
+    entity.point!.color = new Cesium.ConstantProperty(color);
+    entity.label!.text = new Cesium.ConstantProperty(pin.label || pin.category.toUpperCase());
+  }
 
   for (const device of state.devices) {
     const dd = state.data[device.id];
@@ -294,7 +342,18 @@ function syncEntities(
       });
     }
     entity.model!.uri = new Cesium.ConstantProperty(selected ? DRONE_MODEL.selected : DRONE_MODEL.unselected);
-    entity.label!.text = new Cesium.ConstantProperty(`${device.name} ${status}`.trim());
+    const freshness = dd?.freshness ?? 'offline';
+    const markerColor = freshness === 'live'
+      ? Cesium.Color.WHITE
+      : freshness === 'stale'
+        ? Cesium.Color.fromCssColorString('#fdb022')
+        : freshness === 'frozen'
+          ? Cesium.Color.fromCssColorString('#fb9189').withAlpha(0.72)
+          : freshness === 'reconnecting'
+            ? Cesium.Color.fromCssColorString('#fdb022').withAlpha(0.72)
+            : Cesium.Color.fromCssColorString('#8a8a8a').withAlpha(0.45);
+    entity.model!.color = new Cesium.ConstantProperty(markerColor);
+    entity.label!.text = new Cesium.ConstantProperty(`${device.name} ${status} · ${freshness.toUpperCase()}`.trim());
 
     const track = state.track[device.id];
     if (track && track.length >= 2) {
@@ -308,7 +367,9 @@ function syncEntities(
   }
 
   for (const entity of viewer.entities.values.slice()) {
-    if (!byId.has(ownerId(String(entity.id)))) viewer.entities.remove(entity);
+    const entityId = String(entity.id);
+    if (entityId.startsWith('pin:')) continue;
+    if (!byId.has(ownerId(entityId))) viewer.entities.remove(entity);
   }
 
   viewer.scene.requestRender();
@@ -349,23 +410,62 @@ export function CesiumMap() {
 
     const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
     handler.setInputAction((movement: Cesium.ScreenSpaceEventHandler.PositionedEvent) => {
-      const picked = viewer.scene.pick(movement.position);
-      const entityId = picked?.id instanceof Cesium.Entity ? String(picked.id.id) : null;
-      if (!entityId) return;
-      const deviceId = ownerId(entityId);
-      if (entityId.startsWith('track:')) return;
-      const { devices, select } = useTelemetryStore.getState();
-      if (devices.some((d) => d.id === deviceId && d.type === 'drone')) select(deviceId);
-    }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+      const incidentState = useIncidentStore.getState();
+      const incidentSnapshot = incidentState.snapshot;
+      const incidentStatus = incidentSnapshot?.incident.status;
+      if (incidentState.pinMode && incidentSnapshot && incidentStatus?.toLowerCase() === 'active') {
+        let cartesian = viewer.camera.pickEllipsoid(
+          movement.position,
+          viewer.scene.globe.ellipsoid,
+        ) ?? undefined;
+        if (!cartesian) {
+          const ray = viewer.camera.getPickRay(movement.position);
+          cartesian = ray ? viewer.scene.globe.pick(ray, viewer.scene) ?? undefined : undefined;
+        }
+        if (cartesian) {
+          const cartographic = Cesium.Cartographic.fromCartesian(cartesian);
+          const lat = Cesium.Math.toDegrees(cartographic.latitude);
+          const lng = Cesium.Math.toDegrees(cartographic.longitude);
+          const participantId =
+            incidentState.currentParticipantId
+            ?? incidentSnapshot.incident.participants.find((participant) => participant.role === 'commander')?.id
+            ?? incidentSnapshot.incident.participants.find((participant) => !participant.leftAt)?.id;
+          if (participantId) {
+            socketClient.emit(INCIDENT_EVENTS.PIN_ADD, {
+              actionId: crypto.randomUUID(),
+              incidentId: incidentSnapshot.incident.id,
+              participantId,
+              lat,
+              lng,
+              label: incidentState.pinLabel,
+              category: incidentState.pinCategory,
+            });
+          }
+          useIncidentStore.getState().setPinMode(false);
+        }
+        return;
+      }
+          const picked = viewer.scene.pick(movement.position);
+          const entityId = picked?.id instanceof Cesium.Entity ? String(picked.id.id) : null;
+          if (!entityId) return;
+          const deviceId = ownerId(entityId);
+          if (entityId.startsWith('track:')) return;
+          const { devices, select } = useTelemetryStore.getState();
+          if (devices.some((d) => d.id === deviceId && d.type === 'drone')) select(deviceId);
+        }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
 
     syncEntities(viewer, useTelemetryStore.getState(), flownHome, ground);
     const unsubscribe = useTelemetryStore.subscribe((state) => {
       syncEntities(viewer, state, flownHome, ground);
       panToDevice(viewer, state, lastPanSeq, ground);
     });
+    const unsubscribeIncident = useIncidentStore.subscribe(() => {
+      syncEntities(viewer, useTelemetryStore.getState(), flownHome, ground);
+    });
 
     return () => {
       unsubscribe();
+      unsubscribeIncident();
       handler.destroy();
       viewerRef.current = null;
       viewer.destroy();
