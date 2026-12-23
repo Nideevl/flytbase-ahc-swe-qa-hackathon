@@ -402,6 +402,48 @@ export function CesiumMap() {
 
     const viewer = new Cesium.Viewer(container, viewerOptions());
     viewerRef.current = viewer;
+    const cockpitTestWindow = window as Window & {
+      __COCKPIT_TEST__?: {
+        getDronePositions: () => Record<string, { lat: number; lng: number; alt: number }>;
+        getPins: () => Array<{ id: string; lat: number; lng: number; label: string }>;
+      };
+    };
+    cockpitTestWindow.__COCKPIT_TEST__ = {
+      getDronePositions: () => {
+        const result: Record<string, { lat: number; lng: number; alt: number }> = {};
+        for (const entity of viewer.entities.values) {
+          const id = String(entity.id);
+          if (!id.startsWith('drone-')) continue;
+          const position = entity.position?.getValue(Cesium.JulianDate.now());
+          if (!position) continue;
+          const cartographic = Cesium.Cartographic.fromCartesian(position);
+          result[id] = {
+            lat: Cesium.Math.toDegrees(cartographic.latitude),
+            lng: Cesium.Math.toDegrees(cartographic.longitude),
+            alt: cartographic.height,
+          };
+        }
+        return result;
+      },
+      getPins: () => {
+        const result: Array<{ id: string; lat: number; lng: number; label: string }> = [];
+        for (const entity of viewer.entities.values) {
+          const id = String(entity.id);
+          if (!id.startsWith('pin:')) continue;
+          const position = entity.position?.getValue(Cesium.JulianDate.now());
+          if (!position) continue;
+          const cartographic = Cesium.Cartographic.fromCartesian(position);
+          const label = entity.label?.text?.getValue(Cesium.JulianDate.now());
+          result.push({
+            id: id.slice('pin:'.length),
+            lat: Cesium.Math.toDegrees(cartographic.latitude),
+            lng: Cesium.Math.toDegrees(cartographic.longitude),
+            label: typeof label === 'string' ? label : '',
+          });
+        }
+        return result;
+      },
+    };
     tuneScene(viewer);
     void applyTerrain(viewer, config.mapTerrain);
     const ground = new Map<string, number>();
@@ -467,6 +509,7 @@ export function CesiumMap() {
       unsubscribe();
       unsubscribeIncident();
       handler.destroy();
+      delete (cockpitTestWindow as Window & { __COCKPIT_TEST__?: unknown }).__COCKPIT_TEST__;
       viewerRef.current = null;
       viewer.destroy();
     };

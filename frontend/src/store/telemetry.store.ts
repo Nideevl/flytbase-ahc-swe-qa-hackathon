@@ -47,6 +47,7 @@ export interface TelemetryState {
   /** Bumped by panTo(); the map flies to the device when it sees a new seq. */
   panRequest: { deviceId: string; seq: number } | null;
   socketConnected: boolean;
+  maskStaleTelemetry: boolean;
   setDevices: (devices: DeviceInfo[]) => void;
   select: (deviceId: string) => void;
   panTo: (deviceId: string) => void;
@@ -55,6 +56,7 @@ export interface TelemetryState {
   dismissAlert: (id: string) => void;
   setSocketConnected: (connected: boolean) => void;
   refreshFreshness: (nowMs?: number) => void;
+  setMaskStaleTelemetry: (masked: boolean) => void;
   reset: () => void;
 }
 
@@ -66,6 +68,7 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
   track: {},
   alerts: [],
   socketConnected: false,
+  maskStaleTelemetry: false,
 
   setDevices(devices) {
     const { selectedDeviceId: current, data, track } = get();
@@ -132,18 +135,25 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
       for (const [deviceId, deviceData] of Object.entries(data)) {
         data[deviceId] = {
           ...deviceData,
-          freshness: computeTelemetryFreshness(
-            deviceData.lastTelemetryAt ?? null,
-            s.socketConnected,
-            nowMs,
-          ),
+          freshness: s.maskStaleTelemetry
+            ? 'live'
+            : computeTelemetryFreshness(
+              deviceData.lastTelemetryAt ?? null,
+              s.socketConnected,
+              nowMs,
+            ),
         };
       }
       return { data };
     });
   },
 
+  setMaskStaleTelemetry(masked) {
+    set({ maskStaleTelemetry: masked });
+    get().refreshFreshness();
+  },
+
   reset() {
-    set({ devices: [], selectedDeviceId: null, data: {}, track: {}, alerts: [], panRequest: null, socketConnected: false });
+    set({ devices: [], selectedDeviceId: null, data: {}, track: {}, alerts: [], panRequest: null, socketConnected: false, maskStaleTelemetry: false });
   },
 }));

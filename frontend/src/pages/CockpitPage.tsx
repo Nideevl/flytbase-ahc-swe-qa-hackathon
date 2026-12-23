@@ -26,6 +26,24 @@ export function CockpitPage() {
   const routeToken = window.location.pathname.match(/^\/incident\/([^/]+)$/)?.[1];
 
   useEffect(() => {
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const bugs = await apiFetch<{ maskStaleTelemetry: boolean }>('/api/debug/bugs');
+        if (!cancelled) useTelemetryStore.getState().setMaskStaleTelemetry(bugs.maskStaleTelemetry);
+      } catch {
+        if (!cancelled) useTelemetryStore.getState().setMaskStaleTelemetry(false);
+      }
+    };
+    void poll();
+    const timer = window.setInterval(poll, 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
     socketClient.connect(config.apiUrl, config.orgId);
     const removeStatus = socketClient.onStatus((status) => {
       setSocketConnected(status === 'connected');

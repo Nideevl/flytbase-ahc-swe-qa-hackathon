@@ -4,8 +4,9 @@ import type { StartIncidentRequest } from '@cockpit/protocol';
 import type { Server } from 'socket.io';
 import { IncidentStore } from './store.js';
 import { INCIDENT_EVENTS } from '@cockpit/protocol';
+import type { BugStore } from '../control/bugs.js';
 
-export function incidentsRouter(store: IncidentStore, io: Server): Router {
+export function incidentsRouter(store: IncidentStore, io: Server, bugs?: BugStore): Router {
   const r = Router();
 
   r.post('/', (req, res) => {
@@ -29,7 +30,7 @@ export function incidentsRouter(store: IncidentStore, io: Server): Router {
   r.get('/:token', (req, res) => {
     const record = store.getByInviteToken(req.params.token);
     if (!record) return res.status(404).json({ error: 'incident not found' });
-    return res.json(store.snapshot(record));
+    return res.json(store.snapshot(record, Boolean(record.incident.status === 'ended' && bugs?.get().omitAuditNotes)));
   });
 
   r.post('/:token/end', (req, res) => {
@@ -45,7 +46,7 @@ export function incidentsRouter(store: IncidentStore, io: Server): Router {
       return res.status(403).json({ error: 'commander authorization required' });
     }
     if (record.incident.status === 'ended') {
-      return res.json(store.snapshot(record));
+      return res.json(store.snapshot(record, Boolean(bugs?.get().omitAuditNotes)));
     }
 
     const endedAt = Date.now();
@@ -61,7 +62,7 @@ export function incidentsRouter(store: IncidentStore, io: Server): Router {
       payload: { endedAt },
       timestamp: endedAt,
     });
-    const snapshot = store.snapshot(record);
+    const snapshot = store.snapshot(record, Boolean(bugs?.get().omitAuditNotes));
     io.of('/').to(record.incident.id).emit(INCIDENT_EVENTS.SNAPSHOT, snapshot);
     io.of('/').to(record.incident.id).emit(INCIDENT_EVENTS.EVENT, appended.event);
     return res.json(snapshot);

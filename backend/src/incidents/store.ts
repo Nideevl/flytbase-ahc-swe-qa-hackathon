@@ -98,10 +98,10 @@ export class IncidentStore {
     return this.load().incidents.find((record) => record.incident.id === id);
   }
 
-  snapshot(record: StoredIncident): IncidentSnapshot {
+  snapshot(record: StoredIncident, omitAuditNotes = false): IncidentSnapshot {
     return {
       incident: record.incident,
-      events: record.events,
+      events: omitAuditNotes ? record.events.filter((event) => event.type !== 'note.added') : record.events,
       pins: record.pins ?? [],
       focusedDroneId: record.focusedDroneId ?? null,
     };

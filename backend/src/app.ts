@@ -12,6 +12,7 @@ import { RetainedStore } from './socket/retained.js';
 import { attachSocket } from './socket/server.js';
 import { IncidentStore } from './incidents/store.js';
 import { incidentsRouter } from './incidents/router.js';
+import { BugStore } from './control/bugs.js';
 
 export interface AppOptions {
   simSharedSecret: string;
@@ -32,6 +33,7 @@ export function createApp(opts: AppOptions) {
   const httpServer = createServer(app);
   const retained = new RetainedStore();
   const incidentStore = new IncidentStore(opts.incidentDataFile ?? join(process.cwd(), 'data', 'incidents.json'));
+  const bugs = new BugStore();
   const sim = new SimClient(opts.simUrl);
   const startedAt = Date.now();
   let simConnected = false;
@@ -42,6 +44,7 @@ export function createApp(opts: AppOptions) {
     corsOrigin: opts.corsOrigin,
     retained,
     incidentStore,
+    bugs,
     onCommand: async (cmd: Command): Promise<CommandAck> => {
       try {
         return await sim.command(cmd);
@@ -97,7 +100,12 @@ export function createApp(opts: AppOptions) {
   });
 
   app.use('/api/control', controlRouter(sim, video, faults));
-  app.use('/api/incidents', incidentsRouter(incidentStore, hub.io));
+  app.use('/api/incidents', incidentsRouter(incidentStore, hub.io, bugs));
+  app.get('/api/debug/bugs', (_req, res) => res.json(bugs.get()));
+  app.post('/api/debug/bugs', (req, res) => {
+    const body = (req.body ?? {}) as Partial<{ duplicateJoin: boolean; maskStaleTelemetry: boolean; dropPinBroadcast: boolean; omitAuditNotes: boolean; acceptWriteAfterClose: boolean; reset: boolean }>;
+    res.json(bugs.update(body, body.reset === true));
+  });
 
   app.get('/dashboard', (_req, res) => res.sendFile(join(publicDir, 'dashboard.html')));
   app.use('/dashboard', express.static(publicDir));

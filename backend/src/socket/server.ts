@@ -19,12 +19,14 @@ import type {
 import type { RetainedStore } from './retained.js';
 import type { FaultController } from '../control/faults.js';
 import type { IncidentStore, StoredIncident } from '../incidents/store.js';
+import type { BugStore } from '../control/bugs.js';
 
 export interface SocketDeps {
   simSharedSecret: string;
   corsOrigin: string[];
   retained: RetainedStore;
   incidentStore: IncidentStore;
+  bugs: BugStore;
   onCommand: (cmd: Command) => Promise<CommandAck>;
   onSimStatus: (connected: boolean) => void;
   /** Set after construction so the controller can kick sockets through the hub. */
@@ -41,6 +43,11 @@ export interface SocketHub {
 export function attachSocket(httpServer: HttpServer, deps: SocketDeps): SocketHub {
   const origin = deps.corsOrigin.includes('*') ? '*' : deps.corsOrigin;
   const io = new Server(httpServer, { cors: { origin } });
+  const incidentSnapshot = (record: StoredIncident) =>
+    deps.incidentStore.snapshot(
+      record,
+      record.incident.status === 'ended' && deps.bugs.get().omitAuditNotes,
+    );
 
   const faults = () => deps.faults?.();
 
@@ -82,7 +89,11 @@ export function attachSocket(httpServer: HttpServer, deps: SocketDeps): SocketHu
       const existing = record.events.find((event) => event.id === actionId);
       let participant: Participant | undefined;
       let reuseExistingParticipant = false;
-      if (existing?.type === 'participant.joined') {
+      const forceDuplicateJoin =
+        deps.bugs.get().duplicateJoin &&
+        typeof body.participantId === 'string' &&
+        body.participantId !== record.incident.commanderId;
+      if (!forceDuplicateJoin && existing?.type === 'participant.joined') {
         const payload = existing.payload as { participantId?: unknown };
         participant = record.incident.participants.find((item) =>
           item.id === payload.participantId,
@@ -90,7 +101,7 @@ export function attachSocket(httpServer: HttpServer, deps: SocketDeps): SocketHu
         reuseExistingParticipant = Boolean(participant);
       }
 
-      if (!participant && typeof body.participantId === 'string' && body.participantId) {
+      if (!forceDuplicateJoin && !participant && typeof body.participantId === 'string' && body.participantId) {
         participant = record.incident.participants.find((item) => item.id === body.participantId);
         reuseExistingParticipant = Boolean(participant);
         if (participant?.leftAt !== undefined) {
@@ -101,9 +112,11 @@ export function attachSocket(httpServer: HttpServer, deps: SocketDeps): SocketHu
       }
 
       if (!participant) {
-        const requestedId = typeof body.participantId === 'string' && body.participantId
-          ? body.participantId
-          : randomUUID();
+        const requestedId = forceDuplicateJoin
+          ? randomUUID()
+          : typeof body.participantId === 'string' && body.participantId
+            ? body.participantId
+            : randomUUID();
         participant = {
           id: requestedId,
           name: typeof body.participantName === 'string' && body.participantName.trim()
@@ -119,7 +132,7 @@ export function attachSocket(httpServer: HttpServer, deps: SocketDeps): SocketHu
       const room = record.incident.id;
       socket.join(room);
       incidentMembership.set(socket.id, { incidentId: room, participantId: participant.id });
-      socket.emit(INCIDENT_EVENTS.SNAPSHOT, deps.incidentStore.snapshot(record));
+      socket.emit(INCIDENT_EVENTS.SNAPSHOT, incidentSnapshot(record));
 
       if (!reuseExistingParticipant) {
         const appended = deps.incidentStore.appendEvent(record, {
@@ -131,7 +144,7 @@ export function attachSocket(httpServer: HttpServer, deps: SocketDeps): SocketHu
         });
         if (appended.appended) {
           io.of('/').to(room).emit(INCIDENT_EVENTS.EVENT, appended.event);
-          io.of('/').to(room).emit(INCIDENT_EVENTS.SNAPSHOT, deps.incidentStore.snapshot(record));
+          io.of('/').to(room).emit(INCIDENT_EVENTS.SNAPSHOT, incidentSnapshot(record));
         }
       }
     });
@@ -158,7 +171,7 @@ export function attachSocket(httpServer: HttpServer, deps: SocketDeps): SocketHu
       }
       record.focusedDroneId = body.droneId ?? null;
       deps.incidentStore.replace(record);
-      io.of('/').to(record.incident.id).emit(INCIDENT_EVENTS.SNAPSHOT, deps.incidentStore.snapshot(record));
+      io.of('/').to(record.incident.id).emit(INCIDENT_EVENTS.SNAPSHOT, incidentSnapshot(record));
     });
 
     socket.on(INCIDENT_EVENTS.RENAME, (body: Partial<RenameParticipantRequest>) => {
@@ -191,7 +204,7 @@ export function attachSocket(httpServer: HttpServer, deps: SocketDeps): SocketHu
       });
       if (appended.appended) {
         io.of('/').to(record.incident.id).emit(INCIDENT_EVENTS.EVENT, appended.event);
-        io.of('/').to(record.incident.id).emit(INCIDENT_EVENTS.SNAPSHOT, deps.incidentStore.snapshot(record));
+        io.of('/').to(record.incident.id).emit(INCIDENT_EVENTS.SNAPSHOT, incidentSnapshot(record));
       }
     });
 
@@ -201,7 +214,7 @@ socket.on(INCIDENT_EVENTS.PIN_ADD, (body: Partial<AddIncidentPinRequest>) => {
       }
       const record = deps.incidentStore.getById(body.incidentId);
       if (!record) return emitIncidentError('incident not found');
-      if (record.incident.status !== 'active') return emitIncidentError('incident is ended');
+      if (record.incident.status !== 'active' && !deps.bugs.get().acceptWriteAfterClose) return emitIncidentError('incident is ended');
       const participant = record.incident.participants.find((item) => item.id === body.participantId && !item.leftAt);
       if (!participant) {
         return emitIncidentError('participant is not joined to this incident');
@@ -238,7 +251,9 @@ socket.on(INCIDENT_EVENTS.PIN_ADD, (body: Partial<AddIncidentPinRequest>) => {
         });
         deps.incidentStore.replace(record);
         if (timeline.appended) io.of('/').to(record.incident.id).emit(INCIDENT_EVENTS.EVENT, timeline.event);
-        io.of('/').to(record.incident.id).emit(INCIDENT_EVENTS.SNAPSHOT, deps.incidentStore.snapshot(record));
+        const snapshot = incidentSnapshot(record);
+        if (deps.bugs.get().dropPinBroadcast) socket.emit(INCIDENT_EVENTS.SNAPSHOT, snapshot);
+        else io.of('/').to(record.incident.id).emit(INCIDENT_EVENTS.SNAPSHOT, snapshot);
       }
     });
 
@@ -271,7 +286,7 @@ socket.on(INCIDENT_EVENTS.PIN_ADD, (body: Partial<AddIncidentPinRequest>) => {
           deps.incidentStore.replace(record);
           if (timeline.appended) io.of('/').to(record.incident.id).emit(INCIDENT_EVENTS.EVENT, timeline.event);
         }
-        io.of('/').to(record.incident.id).emit(INCIDENT_EVENTS.SNAPSHOT, deps.incidentStore.snapshot(record));
+        io.of('/').to(record.incident.id).emit(INCIDENT_EVENTS.SNAPSHOT, incidentSnapshot(record));
       }
     });
 
@@ -281,7 +296,7 @@ socket.on(INCIDENT_EVENTS.PIN_ADD, (body: Partial<AddIncidentPinRequest>) => {
       }
       const record = deps.incidentStore.getById(body.incidentId);
       if (!record) return emitIncidentError('incident not found');
-      if (record.incident.status !== 'active') return emitIncidentError('incident is ended');
+      if (record.incident.status !== 'active' && !deps.bugs.get().acceptWriteAfterClose) return emitIncidentError('incident is ended');
       if (!incidentMembership.has(socket.id)) {
         return emitIncidentError('participant is not joined to this incident');
       }
@@ -308,7 +323,7 @@ socket.on(INCIDENT_EVENTS.PIN_ADD, (body: Partial<AddIncidentPinRequest>) => {
       if (appended.appended) {
         deps.incidentStore.replace(record);
         io.of('/').to(record.incident.id).emit(INCIDENT_EVENTS.EVENT, appended.event);
-        io.of('/').to(record.incident.id).emit(INCIDENT_EVENTS.SNAPSHOT, deps.incidentStore.snapshot(record));
+        io.of('/').to(record.incident.id).emit(INCIDENT_EVENTS.SNAPSHOT, incidentSnapshot(record));
       }
     });
 
@@ -345,7 +360,7 @@ socket.on(INCIDENT_EVENTS.PIN_ADD, (body: Partial<AddIncidentPinRequest>) => {
       socket.leave(incidentId);
       if (appended.appended) {
         io.of('/').to(incidentId).emit(INCIDENT_EVENTS.EVENT, appended.event);
-        io.of('/').to(incidentId).emit(INCIDENT_EVENTS.SNAPSHOT, deps.incidentStore.snapshot(record));
+        io.of('/').to(incidentId).emit(INCIDENT_EVENTS.SNAPSHOT, incidentSnapshot(record));
       }
     };
 
