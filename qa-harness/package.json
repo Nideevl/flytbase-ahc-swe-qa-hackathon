@@ -1,0 +1,20 @@
+{
+  "name": "@cockpit/qa-harness",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:blind": "tsx src/run-invariants.ts",
+    "test:bugs": "tsx src/run-bug-matrix.ts",
+    "demo:mystery": "tsx src/demo-mystery.ts"
+  },
+  "dependencies": {
+    "playwright": "^1.49.1",
+    "socket.io-client": "^4.8.1"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.3",
+    "@types/node": "^20.16.0"
+  }
+}

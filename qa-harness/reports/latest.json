@@ -1,0 +1,61 @@
+[
+  {
+    "name": "Participant Integrity",
+    "pass": true,
+    "truth": "Backend active participants: Commander, Responder 1",
+    "claim": "Commander and Responder each display the same deduplicated active participant names",
+    "screenshots": [
+      "reports/participant-integrity.png"
+    ]
+  },
+  {
+    "name": "Map & Geospatial Truth",
+    "pass": true,
+    "truth": "Simulator/control-state coordinates",
+    "claim": "Rendered Cesium drone positions",
+    "detail": "Rendered drone count: 4; backend tolerance <=150m",
+    "screenshots": [
+      "reports/map-geospatial.png"
+    ]
+  },
+  {
+    "name": "Pixel-Based Video Liveness",
+    "pass": true,
+    "truth": "Consecutive pixel screenshots",
+    "claim": "Badge claims live when frames differ",
+    "detail": "Badge=live; SHA256 a3d09cc7f1f1d06b91e4afc3c377224401bc1f7ab6b849891bc8105d2544d589 vs 8ea3dca65987d8c32253b7efda00b4a85210b78f607a05c14081a8950bb6a970",
+    "screenshots": [
+      "reports/video-liveness.png"
+    ]
+  },
+  {
+    "name": "Telemetry Freshness Truth",
+    "pass": true,
+    "truth": "100% socket-drop fault past the 5s frozen threshold",
+    "claim": "UI freshness",
+    "detail": "After socket-drop 100%, UI displayed a non-LIVE freshness state; recovery returned LIVE",
+    "screenshots": [
+      "reports/telemetry-freshness.png"
+    ]
+  },
+  {
+    "name": "Multi-User Convergence",
+    "pass": true,
+    "truth": "Backend pin and note snapshot",
+    "claim": "Both sidebars and Cesium pin entities",
+    "detail": "Pin=QA North Ridge; note=Clear on north ridge",
+    "screenshots": [
+      "reports/multi-user-convergence.png"
+    ]
+  },
+  {
+    "name": "Audit & Post-Close Security",
+    "pass": true,
+    "truth": "Backend closed snapshot and write replay",
+    "claim": "Read-only UI and rejected post-close writes",
+    "detail": "Closed snapshot retained the audit note; raw pin and note writes were rejected",
+    "screenshots": [
+      "reports/audit-post-close.png"
+    ]
+  }
+]
