@@ -29,11 +29,11 @@ services:
       VIDEO_AUTOSTART: ${VIDEO_AUTOSTART:-true}
       VIDEO_SAMPLE_FILES: ${VIDEO_SAMPLE_FILES:-/samples/sample-1.mp4,/samples/sample-2.mp4,/samples/sample-3.mp4,/samples/sample-4.mp4}
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:4000/api/health"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/api/health"]
       interval: 5s
-      timeout: 3s
-      retries: 12
-      start_period: 5s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
     restart: unless-stopped
 
   simulator:

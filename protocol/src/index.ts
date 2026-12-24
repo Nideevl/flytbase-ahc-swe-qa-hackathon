@@ -286,6 +286,7 @@ export interface JoinIncidentRequest {
   participantId: string;
   participantName: string;
   inviteToken: string;
+  commanderToken?: string;
 }
 
 export interface LeaveIncidentRequest {
@@ -318,6 +319,7 @@ export interface SetIncidentFocusRequest {
   incidentId: string;
   participantId: string;
   droneId: string | null;
+  commanderToken?: string;
 }
 
 export interface AddIncidentNoteRequest {

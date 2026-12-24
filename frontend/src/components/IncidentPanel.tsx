@@ -110,6 +110,29 @@ export function IncidentPanel({ routeToken }: IncidentPanelProps) {
   }, [appendEvent, setSnapshot]);
 
   useEffect(() => {
+    if (routeToken) return;
+    const rejoinCommander = () => {
+      const active = useIncidentStore.getState();
+      const currentSnapshot = active.snapshot;
+      if (!currentSnapshot || currentSnapshot.incident.status?.toLowerCase() !== 'active') return;
+      if (!active.currentParticipantId || !active.commanderToken || !active.inviteToken) return;
+      socketClient.emit(INCIDENT_EVENTS.JOIN, {
+        actionId: sessionStorage.getItem(`incident:join:${active.inviteToken}`) ?? crypto.randomUUID(),
+        incidentId: currentSnapshot.incident.id,
+        participantId: active.currentParticipantId,
+        participantName: 'Commander',
+        inviteToken: active.inviteToken,
+        commanderToken: active.commanderToken,
+      });
+    };
+    rejoinCommander();
+    const removeStatus = socketClient.onStatus((status) => {
+      if (status === 'connected') rejoinCommander();
+    });
+    return removeStatus;
+  }, [routeToken, snapshot?.incident.id, snapshot?.incident.status]);
+
+  useEffect(() => {
     if (!routeToken) return;
     let cancelled = false;
     let joinActionId = sessionStorage.getItem(`incident:join:${routeToken}`);
@@ -214,6 +237,7 @@ export function IncidentPanel({ routeToken }: IncidentPanelProps) {
         participantId: created.incident.commanderId,
         participantName: 'Commander',
         inviteToken: token,
+        commanderToken: created.commanderToken,
       });
     } catch (e) {
       setError((e as Error).message);

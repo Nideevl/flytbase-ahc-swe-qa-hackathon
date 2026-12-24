@@ -84,6 +84,13 @@ export function attachSocket(httpServer: HttpServer, deps: SocketDeps): SocketHu
       if (record.incident.status !== 'active') {
         return emitIncidentError('incident is ended');
       }
+      if (
+        typeof body.participantId === 'string' &&
+        body.participantId === record.incident.commanderId &&
+        body.commanderToken !== record.commanderToken
+      ) {
+        return emitIncidentError('commander authorization required');
+      }
 
       const actionId = typeof body.actionId === 'string' && body.actionId ? body.actionId : randomUUID();
       const existing = record.events.find((event) => event.id === actionId);
@@ -166,6 +173,9 @@ export function attachSocket(httpServer: HttpServer, deps: SocketDeps): SocketHu
         (item) => item.id === body.participantId && item.role === 'commander',
       );
       if (!participant) return emitIncidentError('only the commander can set focus');
+      if (body.commanderToken !== record.commanderToken) {
+        return emitIncidentError('commander authorization required');
+      }
       if (body.droneId !== null && typeof body.droneId !== 'string') {
         return emitIncidentError('invalid drone focus');
       }

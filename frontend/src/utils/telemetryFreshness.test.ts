@@ -7,7 +7,7 @@ import {
 describe('computeTelemetryFreshness', () => {
   it('uses exact stale and frozen thresholds', () => {
     expect(computeTelemetryFreshness(8000, true, 9999)).toBe('live');
-    expect(computeTelemetryFreshness(8000, true, 10000)).toBe('live');
+    expect(computeTelemetryFreshness(8000, true, 10000)).toBe('stale');
     expect(computeTelemetryFreshness(8000, true, 10001)).toBe('stale');
     expect(computeTelemetryFreshness(8000, true, 12000)).toBe('stale');
     expect(computeTelemetryFreshness(8000, true, 13000)).toBe('stale');

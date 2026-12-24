@@ -1,0 +1,421 @@
+Repository report: Invariant and Convergence Verifier and bug detection
+
+No repository files were modified before this report file was created.
+
+Repository statements
+
+Verifier identity
+
+No file defines or mentions the exact phrase "Invariant and Convergence Verifier".
+
+Not found
+
+The repository instead names the implementation qa-harness/src/run-invariants.ts as the blind invariant suite:
+
+- qa-harness/src/run-invariants.ts:9
+  "type InvariantName ="
+
+- qa-harness/src/run-invariants.ts:10
+  "| 'Participant Integrity'"
+
+- qa-harness/src/run-invariants.ts:11
+  "| 'Map & Geospatial Truth'"
+
+- qa-harness/src/run-invariants.ts:12
+  "| 'Pixel-Based Video Liveness'"
+
+- qa-harness/src/run-invariants.ts:13
+  "| 'Telemetry Freshness Truth'"
+
+- qa-harness/src/run-invariants.ts:14
+  "| 'Multi-User Convergence'"
+
+- qa-harness/src/run-invariants.ts:15
+  "| 'Audit & Post-Close Security';"
+
+The package script is defined in qa-harness/package.json:7:
+
+"test:blind": "tsx src/run-invariants.ts",
+
+Instruction references
+
+AGENTS.md:1 states:
+
+"Read this before changing anything. The human-facing guide is [README.md](README.md); the control API, fault kinds, socket protocol and "where to add things" table are in [docs/reference.md](docs/reference.md)."
+
+README.md:16 states:
+
+"This page gets you running and through your first change. The control API,"
+
+README.md:17 continues:
+
+"fault injection and socket protocol are in [docs/reference.md](docs/reference.md)."
+
+README.md:18:
+
+"If you are an AI coding agent, also read [AGENTS.md](AGENTS.md)."
+
+CLAUDE.md:1:
+
+"Read [AGENTS.md](AGENTS.md) first. It has the repo map, commands, conventions and how to verify a change."
+
+Exact bug-detection rules
+
+Matrix runner
+
+run-bug-matrix.ts:4 lists the detectable bugs:
+
+"const ALL_BUGS = ["
+"'duplicateJoin',"
+"'maskStaleTelemetry',"
+"'dropPinBroadcast',"
+"'omitAuditNotes',"
+"'acceptWriteAfterClose',"
+
+run-bug-matrix.ts:32 defines the suite timeout:
+
+"}, 150000);"
+
+run-bug-matrix.ts:83:
+
+"${result.bug}: ${result.exitCode === 0 ? 'PASS' : 'FAIL'} (exit ${result.exitCode})"
+
+run-bug-matrix.ts:86:
+
+"if (results.some((result) => result.exitCode !== 0)) process.exitCode = 1;"
+
+Bug-matrix failure rule:
+
+- Exit code 0 is reported as PASS.
+- Any exit code other than 0 is reported as FAIL.
+- A suite not closing within 150000 ms is killed and reported as exit code 1.
+
+Participant Integrity
+
+run-invariants.ts:234:
+
+"const participantNames = await poll('exact participant integrity', async () => {"
+
+Exact failure conditions:
+
+- run-invariants.ts:237: active participant count must equal exactly 2.
+- run-invariants.ts:238: exactly one active commander is required.
+- run-invariants.ts:239: exactly one active participant is required.
+- run-invariants.ts:240: participant IDs must be unique.
+- run-invariants.ts:242: participant names must be unique.
+- run-invariants.ts:248: Commander and Responder DOM rows must each equal 2.
+- run-invariants.ts:249: both pages must display the same active participant names.
+
+The duplicate rejoin action is:
+
+- run-invariants.ts:213:
+  "rejoin.emit('incident:join', {"
+
+The default polling window is 15000 ms at run-invariants.ts:68.
+
+Map and Geospatial Truth
+
+run-invariants.ts:275:
+
+"if (latDelta > 150 || lngDelta > 150) return null;"
+
+Failure occurs when either rendered latitude or longitude differs from simulator truth by more than 150 metres.
+
+run-invariants.ts:283:
+
+"Rendered drone count: ${Object.keys(geospatial.rendered).length}; backend tolerance <=150m"
+
+The polling window is 15000 ms.
+
+Pixel-Based Video Liveness
+
+run-invariants.ts:309:
+
+"await sleep(1500);"
+
+run-invariants.ts:314:
+
+"videoPass = !(badge === 'live' && firstHash === secondHash);"
+
+Failure occurs when:
+
+- the video badge is live, and
+- two consecutive screenshot SHA256 hashes are identical.
+
+The "live" badge wait has a 15000 ms timeout.
+
+Telemetry Freshness Truth
+
+The suite injects a 100% socket drop for 15 seconds:
+
+- run-invariants.ts:335:
+  "await api('/api/control/fault', { method: 'POST', body: { kind: 'socket-drop', value: 100, seconds: 15 } });"
+
+It fails unless a non-live state appears within 8000 ms:
+
+- run-invariants.ts:338:
+  "return /STALE|FROZEN|RECONNECTING|OFFLINE/.test(text) ? true : null;"
+
+After clearing the fault, it requires LIVE within 15000 ms:
+
+- run-invariants.ts:343:
+  "return /LIVE/.test(text) ? true : null;"
+
+Exact telemetry thresholds are in frontend/src/utils/telemetryFreshness.ts:3:
+
+- stale after 2000 ms
+- frozen after 5000 ms
+- reconnect grace is 10000 ms
+
+telemetryFreshness.ts:18:
+
+"if (age < TELEMETRY_STALE_AFTER_MS) return 'live';"
+
+telemetryFreshness.ts:19:
+
+"if (age <= TELEMETRY_FROZEN_AFTER_MS) return 'stale';"
+
+telemetryFreshness.ts:20:
+
+"return 'frozen';"
+
+The maskStaleTelemetry bug forces live:
+
+- telemetry.store.ts:138:
+  "freshness: s.maskStaleTelemetry"
+
+- telemetry.store.ts:139:
+  "? 'live'"
+
+Multi-User Convergence
+
+The suite first requires the pin to appear in the backend and both browser maps before sending the note:
+
+- run-invariants.ts:382:
+  "await poll('pin broadcast convergence before note', async () => {"
+
+It considers pin convergence successful only if:
+
+- the backend contains the named pin,
+- Commander renders it, and
+- Responder renders it.
+
+Failure occurs if the default 15000 ms polling window expires.
+
+After sending the note, failure occurs unless, within 15000 ms:
+
+- the backend contains the pin,
+- the backend contains "Clear on north ridge",
+- Commander renders the pin,
+- Commander displays the pin label and note,
+- Responder displays the pin label and note.
+
+The exact rule is at run-invariants.ts:399:
+
+"const convergence = await poll('pin and note convergence', async () => {"
+
+The dropPinBroadcast implementation sends the snapshot only to the originating socket:
+
+- server.ts:255:
+  "if (deps.bugs.get().dropPinBroadcast) socket.emit(INCIDENT_EVENTS.SNAPSHOT, snapshot);"
+
+The clean behavior broadcasts to the incident room:
+
+- server.ts:256:
+  "else io.of('/').to(record.incident.id).emit(INCIDENT_EVENTS.SNAPSHOT, snapshot);"
+
+Audit and Post-Close Security
+
+Failure conditions at run-invariants.ts:475:
+
+- the closed snapshot omits "Clear on north ridge";
+- or a post-close pin or note appears after the write replay.
+
+run-invariants.ts:476:
+
+"event.type === 'note.added' && (event.payload as { text?: string }).text === 'Clear on north ridge',"
+
+run-invariants.ts:505:
+
+"await sleep(1200);"
+
+Post-close writes are then allowed to settle for 1200 ms before the snapshot is checked.
+
+run-invariants.ts:512:
+
+"if (pinAdded || noteAdded) throw new Error('Post-close pin or note was accepted');"
+
+The bug flag also removes the active-only guard:
+
+- server.ts:217:
+  "if (record.incident.status !== 'active' && !deps.bugs.get().acceptWriteAfterClose) return emitIncidentError('incident is ended');"
+
+For notes:
+
+- server.ts:299:
+  "if (record.incident.status !== 'active' && !deps.bugs.get().acceptWriteAfterClose) return emitIncidentError('incident is ended');"
+
+omitAuditNotes filters note events from ended-incident snapshots:
+
+- store.ts:101:
+  "snapshot(record: StoredIncident, omitAuditNotes = false): IncidentSnapshot"
+
+- store.ts:104:
+  "events: omitAuditNotes ? record.events.filter((event) => event.type !== 'note.added') : record.events,"
+
+Divergence logging
+
+For Multi-User Convergence failures, run-invariants.ts:448 logs an exact JSON diagnostic:
+
+{
+  backendPinsCount,
+  backendNotesCount,
+  commanderCesiumPins,
+  responderCesiumPins,
+  commanderSidebarMatches,
+  responderSidebarMatches,
+}
+
+The block is written by run-invariants.ts:452:
+
+"console.log(JSON.stringify({"
+
+For every failed invariant, run-invariants.ts:558 defines the output:
+
+- run-invariants.ts:558: "Truth (source) said"
+- run-invariants.ts:559: "Claim (UI) saw"
+- run-invariants.ts:560: "Detail"
+- run-invariants.ts:561: "Screenshot"
+
+The suite writes results to run-invariants.ts:552:
+
+"await writeFile('reports/latest.json', JSON.stringify(results, null, 2));"
+
+It also captures a normal or failure screenshot for each invariant.
+
+Actions triggered
+
+The bug matrix:
+
+- resets bug flags before each bug;
+- enables exactly one requested bug;
+- runs npm run test:blind;
+- resets all bug flags afterward.
+
+This is defined in run-bug-matrix.ts:65:
+
+"await setBugs({ reset: true });"
+
+and:
+
+"await setBugs({ [bug]: true });"
+
+The blind suite:
+
+- clears faults;
+- launches Chromium with two contexts;
+- starts and joins an incident;
+- performs Playwright UI interactions;
+- injects a socket-drop fault;
+- sends pin and note data;
+- attempts post-close writes;
+- captures screenshots;
+- writes reports/latest.json;
+- sets process exit code 1 if any invariant fails.
+
+The suite-wide timeout is defined in run-invariants.ts:539:
+
+"process.exit(2);"
+
+This occurs after 90000 ms.
+
+An unhandled suite error triggers process exit 1:
+
+- run-invariants.ts:548:
+  "process.exit(1);"
+
+Automated recovery
+
+The general bug matrix does not define an automated bug-recovery action.
+
+However, whep.ts:48 explicitly defines video recovery behavior:
+
+"* connection dropped, frames stalled) triggers a reconnect after a short pause,"
+
+whep.ts:49:
+
+"* forever, until the returned cleanup runs. That is"
+
+whep.ts:50:
+
+"* injected from the dashboard recover on their own."
+
+docs/reference.md:74:
+
+"The video tile shows reconnecting while it recovers."
+
+The telemetry suite does require recovery verification: it clears the socket-drop fault and waits for LIVE.
+
+- run-invariants.ts:342: clears the fault.
+- run-invariants.ts:343: polls for LIVE.
+
+Automated recovery requirement for bug detection: Not found as a general repository requirement.
+
+My inference
+
+- The repository's functional equivalent of an "Invariant and Convergence Verifier" is the blind Playwright suite in qa-harness/src/run-invariants.ts, organized by six invariant names.
+- The bug matrix in qa-harness/src/run-bug-matrix.ts is the bug-detection wrapper; it infers bug presence from suite exit codes.
+- The suite does not patch or automatically repair detected bugs. It reports failures, screenshots, diagnostics, and exits nonzero.
+- maskStaleTelemetry is covered directly through the suite's telemetry-freshness invariant.
+
+Files checked
+
+- AGENTS.md
+- CLAUDE.md
+- README.md
+- docs/reference.md
+- qa-harness/package.json
+- qa-harness/src/run-invariants.ts
+- qa-harness/src/run-bug-matrix.ts
+- qa-harness/src/demo-mystery.ts
+- qa-harness/reports/latest.json
+- backend/src/control/bugs.ts
+- backend/src/app.ts
+- backend/src/socket/server.ts
+- backend/src/incidents/store.ts
+- frontend/src/pages/CockpitPage.tsx
+- frontend/src/store/telemetry.store.ts
+- frontend/src/utils/telemetryFreshness.ts
+- frontend/src/utils/telemetryFreshness.test.ts
+- frontend/src/components/whep.ts
+- backend/README.md
+- frontend/README.md
+- simulator/README.md
+- video/README.md
+
+Search terms checked
+
+- Invariant and Convergence Verifier
+- Invariant & Convergence
+- Convergence Verifier
+- Invariant Verifier
+- Invariant
+- Convergence
+- Divergence
+- diverge
+- bug
+- bug detection
+- bug-detection
+- detect
+- failure
+- FAIL
+- threshold
+- time window
+- timeout
+- recovery
+- recover
+- duplicateJoin
+- maskStaleTelemetry
+- dropPinBroadcast
+- omitAuditNotes
+- acceptWriteAfterClose

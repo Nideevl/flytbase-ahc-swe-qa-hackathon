@@ -79,6 +79,7 @@ export function CockpitPage() {
       incidentId: snapshot.incident.id,
       participantId: participant.id,
       droneId: selectedDeviceId?.startsWith('drone-') ? selectedDeviceId : null,
+      commanderToken: incidentState.commanderToken ?? sessionStorage.getItem(`incident:commander:${incidentState.inviteToken}`),
     });
   }, [selectedDeviceId]);
 

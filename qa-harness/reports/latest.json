@@ -23,7 +23,7 @@
     "pass": true,
     "truth": "Consecutive pixel screenshots",
     "claim": "Badge claims live when frames differ",
-    "detail": "Badge=live; SHA256 a3d09cc7f1f1d06b91e4afc3c377224401bc1f7ab6b849891bc8105d2544d589 vs 8ea3dca65987d8c32253b7efda00b4a85210b78f607a05c14081a8950bb6a970",
+    "detail": "Badge=live; SHA256 bbe91ff6dd8e0556e7f9abbfe4cb6dc058e68d7d25636c8887d17f637af2133b vs f0054b532184252d40da6e18305f0e4fbaf13b0d2e45187ee66c336415afa600",
     "screenshots": [
       "reports/video-liveness.png"
     ]

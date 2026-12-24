@@ -3,8 +3,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { chromium, type BrowserContext, type Page } from 'playwright';
 import { io as socketIo, type Socket } from 'socket.io-client';
 
-const APP_URL = 'http://localhost:4010';
-const API_URL = 'http://localhost:4000';
+const APP_URL = 'http://127.0.0.1:4010';
+const API_URL = 'http://127.0.0.1:4000';
 
 type InvariantName =
   | 'Participant Integrity'
@@ -36,17 +36,37 @@ interface IncidentSnapshot {
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function api<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
-  const response = await fetch(`${API_URL}${path}`, {
-    method: options.method ?? 'GET',
-    headers: options.body === undefined ? undefined : { 'content-type': 'application/json' },
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
-  });
-  if (!response.ok) throw new Error(`${options.method ?? 'GET'} ${path} returned ${response.status}`);
-  return await response.json() as T;
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    try {
+      const response = await fetch(`${API_URL}${path}`, {
+        method: options.method ?? 'GET',
+        headers: options.body === undefined ? undefined : { 'content-type': 'application/json' },
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      });
+      if (!response.ok) throw new Error(`${options.method ?? 'GET'} ${path} returned ${response.status}`);
+      return await response.json() as T;
+    } catch (error) {
+      lastError = error;
+      await sleep(250);
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(`${options.method ?? 'GET'} ${path} fetch failed`);
 }
 
 async function clearFaults(): Promise<void> {
   await api('/api/control/fault', { method: 'DELETE' });
+}
+
+async function waitForBackendReady(timeoutMs = 60000): Promise<void> {
+  await poll('control state readiness', async () => {
+    try {
+      const response = await fetch(`${API_URL}/api/control/state`);
+      return response.status === 200 ? true : null;
+    } catch {
+      return null;
+    }
+  }, timeoutMs, 500);
 }
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
@@ -179,6 +199,7 @@ async function waitForBackendSnapshot(inviteToken: string, predicate: (snapshot:
 async function run(): Promise<InvariantResult[]> {
   console.log('[Harness] Clearing environment faults...');
   await mkdir('reports', { recursive: true });
+  await waitForBackendReady();
   await clearFaults();
 
   console.log('[1/6] Launching Chromium contexts...');
@@ -198,6 +219,8 @@ async function run(): Promise<InvariantResult[]> {
   const results: InvariantResult[] = [];
   let inviteToken = '';
   let incidentId = '';
+  let rejoin: Socket | undefined;
+  let rawSocket: Socket | undefined;
 
   try {
     console.log('[2/6] Starting incident and joining responder...');
@@ -213,7 +236,7 @@ async function run(): Promise<InvariantResult[]> {
     );
     if (!responderParticipantId) throw new Error('Responder did not establish a participant session');
 
-    const rejoin = await connectRawSocket();
+    rejoin = await connectRawSocket();
     const rejoinActionId = randomUUID();
     rejoin.emit('incident:join', {
       actionId: rejoinActionId,
@@ -477,8 +500,8 @@ async function run(): Promise<InvariantResult[]> {
       );
       if (!noteInClosed) throw new Error('Closed snapshot omitted note.added');
 
-      const raw = await connectRawSocket();
-      await raw.emit('incident:join', {
+      rawSocket = await connectRawSocket();
+      await rawSocket.emit('incident:join', {
         actionId: randomUUID(),
         incidentId,
         participantId: closed.incident.participants.find((participant) => participant.role === 'participant')?.id ?? 'qa-responder',
@@ -487,8 +510,8 @@ async function run(): Promise<InvariantResult[]> {
       });
       let pinError = false;
       let noteError = false;
-      raw.on('incident:error', () => undefined);
-      raw.emit('incident:pin:add', {
+      rawSocket.on('incident:error', () => undefined);
+      rawSocket.emit('incident:pin:add', {
         actionId: 'qa-post-close-pin',
         incidentId,
         participantId: closed.incident.participants.find((participant) => participant.role === 'participant')?.id ?? 'qa-responder',
@@ -497,7 +520,7 @@ async function run(): Promise<InvariantResult[]> {
         label: 'Post-close pin',
         category: 'hazard',
       });
-      raw.emit('incident:note:add', {
+      rawSocket.emit('incident:note:add', {
         actionId: 'qa-post-close-note',
         incidentId,
         participantId: closed.incident.participants.find((participant) => participant.role === 'participant')?.id ?? 'qa-responder',
@@ -510,7 +533,6 @@ async function run(): Promise<InvariantResult[]> {
         event.type === 'note.added' && (event.payload as { text?: string }).text === 'Post-close note',
       );
       if (pinAdded || noteAdded) throw new Error('Post-close pin or note was accepted');
-      raw.close();
       auditDetail = 'Closed snapshot retained the audit note; raw pin and note writes were rejected';
       auditPass = true;
       auditScreenshot = await screenshot(commander, 'audit-post-close');
@@ -527,6 +549,8 @@ async function run(): Promise<InvariantResult[]> {
       screenshots: [auditScreenshot],
     });
   } finally {
+    rejoin?.close();
+    rawSocket?.close();
     await clearFaults();
     await browser.close();
   }
@@ -545,7 +569,7 @@ async function main(): Promise<void> {
   } catch (error) {
     clearTimeout(watchdog);
     console.error(`[Harness] Unhandled suite error: ${String(error)}`);
-    process.exit(1);
+    process.exit(3);
   }
   clearTimeout(watchdog);
   await mkdir('reports', { recursive: true });

@@ -12,7 +12,7 @@ const { httpServer, sim, video } = createApp({
   videoSampleFiles: config.videoSampleFiles,
 });
 
-httpServer.listen(config.port, () => {
+httpServer.listen(config.port, '0.0.0.0', () => {
   console.log(`[backend] listening on :${config.port}  (dashboard: http://localhost:${config.port}/dashboard)`);
 });
 
