@@ -254,35 +254,47 @@ async function run(): Promise<InvariantResult[]> {
     });
     await sleep(500);
 
-    const participantNames = await poll('exact participant integrity', async () => {
-      const snapshot = await api<IncidentSnapshot>(`/api/incidents/${inviteToken}`);
-      const active = snapshot.incident.participants.filter((participant) => !participant.leftAt);
-      if (active.length !== 2) return null;
-      if (active.filter((participant) => participant.role === 'commander').length !== 1) return null;
-      if (active.filter((participant) => participant.role === 'participant').length !== 1) return null;
-      const uniqueIds = new Set(active.map((participant) => participant.id));
-      if (uniqueIds.size !== 2) return null;
-      const uniqueNames = new Set(active.map((participant) => participant.name));
-      if (uniqueNames.size !== 2) return null;
-      const commanderText = await pageText(commander);
-      const responderText = await pageText(responder);
-      const commanderRows = await commander.locator('.participant-row').count();
-      const responderRows = await responder.locator('.participant-row').count();
-      if (commanderRows !== 2 || responderRows !== 2) return null;
-      const allAgree = active.every((participant) =>
-        commanderText.includes(participant.name) && responderText.includes(participant.name),
-      );
-      if (!allAgree) return null;
-      return { snapshot, active };
-    });
-    const participantScreenshot = await screenshot(commander, 'participant-integrity');
-    results.push({
-      name: 'Participant Integrity',
-      pass: true,
-      truth: `Backend active participants: ${participantNames.active.map((participant) => participant.name).join(', ')}`,
-      claim: 'Commander and Responder each display the same deduplicated active participant names',
-      screenshots: [participantScreenshot],
-    });
+    try {
+      const participantNames = await poll('exact participant integrity', async () => {
+        const snapshot = await api<IncidentSnapshot>(`/api/incidents/${inviteToken}`);
+        const active = snapshot.incident.participants.filter((participant) => !participant.leftAt);
+        if (active.length !== 2) return null;
+        if (active.filter((participant) => participant.role === 'commander').length !== 1) return null;
+        if (active.filter((participant) => participant.role === 'participant').length !== 1) return null;
+        const uniqueIds = new Set(active.map((participant) => participant.id));
+        if (uniqueIds.size !== 2) return null;
+        const uniqueNames = new Set(active.map((participant) => participant.name));
+        if (uniqueNames.size !== 2) return null;
+        const commanderText = await pageText(commander);
+        const responderText = await pageText(responder);
+        const commanderRows = await commander.locator('.participant-row').count();
+        const responderRows = await responder.locator('.participant-row').count();
+        if (commanderRows !== 2 || responderRows !== 2) return null;
+        const allAgree = active.every((participant) =>
+          commanderText.includes(participant.name) && responderText.includes(participant.name),
+        );
+        if (!allAgree) return null;
+        return { snapshot, active };
+      });
+      const participantScreenshot = await screenshot(commander, 'participant-integrity');
+      results.push({
+        name: 'Participant Integrity',
+        pass: true,
+        truth: `Backend active participants: ${participantNames.active.map((participant) => participant.name).join(', ')}`,
+        claim: 'Commander and Responder each display the same deduplicated active participant names',
+        screenshots: [participantScreenshot],
+      });
+    } catch (err) {
+      const failureScreenshot = await screenshot(commander, 'participant-integrity-failure');
+      results.push({
+        name: 'Participant Integrity',
+        pass: false,
+        truth: 'Exactly 2 unique active participants (1 commander, 1 responder)',
+        claim: 'Commander and Responder each display 2 deduplicated active participant rows',
+        detail: String(err),
+        screenshots: [failureScreenshot],
+      });
+    }
     console.log('[3/6] Checking rendered map positions...');
 
     let mapPass = false;
